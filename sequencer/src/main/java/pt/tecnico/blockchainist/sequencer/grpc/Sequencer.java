@@ -2,10 +2,11 @@ package pt.tecnico.blockchainist.sequencer.grpc;
 
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
+import pt.tecnico.blockchainist.contract.Block;
 import pt.tecnico.blockchainist.contract.BroadcastRequest;
 import pt.tecnico.blockchainist.contract.BroadcastResponse;
-import pt.tecnico.blockchainist.contract.DeliverTransactionRequest;
-import pt.tecnico.blockchainist.contract.DeliverTransactionResponse;
+import pt.tecnico.blockchainist.contract.DeliverBlockRequest;
+import pt.tecnico.blockchainist.contract.DeliverBlockResponse;
 import pt.tecnico.blockchainist.contract.SequencerServiceGrpc.SequencerServiceImplBase;
 import pt.tecnico.blockchainist.contract.Transaction;
 import pt.tecnico.blockchainist.sequencer.domain.SequencerState;
@@ -13,13 +14,17 @@ import pt.tecnico.blockchainist.util.DebugLog;
  
 
 public class Sequencer extends SequencerServiceImplBase {
-    private final SequencerState state = new SequencerState();
+    private final SequencerState state;
+
+    public Sequencer(SequencerState state) {
+        this.state = state;
+    }
 
     @Override
     public void broadcast(BroadcastRequest request,
                           StreamObserver<BroadcastResponse> responseObserver) {
         try {
-            // Validate the request to ensure it contains a transaction. 
+            // Validate the request to ensure it contains a transaction
             if (request == null || !request.hasTransaction()) {
                 DebugLog.log("Sequencer", "Broadcast received invalid request (null or missing transaction)");
                 responseObserver.onError(
@@ -30,13 +35,11 @@ public class Sequencer extends SequencerServiceImplBase {
                 return;
             }
 
-            // Add the transaction to the sequencer state and get the assigned sequence number.
+            // Add the transaction to the sequencer state and get the assigned block sequence number
             Transaction tx = request.getTransaction(); 
             int seqNumber = state.addTransaction(tx);
             
-            DebugLog.log("Sequencer", "Transaction received with sequence number: " + seqNumber);
-
-            // Build the response containing the assigned sequence number and send it back to the node.
+            // Build the response containing the assigned block sequence number and send it back to the node
             BroadcastResponse response =
                     BroadcastResponse.newBuilder()
                             .setSequenceNumber(seqNumber)
@@ -55,12 +58,12 @@ public class Sequencer extends SequencerServiceImplBase {
     }
 
     @Override
-    public void deliverTransaction(DeliverTransactionRequest request,
-                                   StreamObserver<DeliverTransactionResponse> responseObserver) {
+    public void deliverBlock(DeliverBlockRequest request,
+                                   StreamObserver<DeliverBlockResponse> responseObserver) {
         try {
-            // Validate the request to ensure it contains a valid sequence number.
+            // Validate the request to ensure it contains a valid sequence number
             if (request == null) {
-                DebugLog.log("Sequencer", "DeliverTransaction received invalid request (null)");
+                DebugLog.log("Sequencer", "DeliverBlock received invalid request (null)");
                 responseObserver.onError(
                         Status.INVALID_ARGUMENT
                                 .withDescription("Request is required")
@@ -72,7 +75,7 @@ public class Sequencer extends SequencerServiceImplBase {
             int seqNumber = request.getSequenceNumber();
 
             if (seqNumber < 0) {
-                DebugLog.log("Sequencer", "DeliverTransaction received invalid sequence number: " + seqNumber);
+                DebugLog.log("Sequencer", "DeliverBlock received invalid sequence number: " + seqNumber);
                 responseObserver.onError(
                         Status.INVALID_ARGUMENT
                                 .withDescription("Sequence number must be non-negative")
@@ -81,30 +84,29 @@ public class Sequencer extends SequencerServiceImplBase {
                 return;
             }
 
-            // Retrieve the transaction corresponding to the requested sequence number from the sequencer state.
-            Transaction tx = state.getTransaction(seqNumber);
+            // Retrieve the block corresponding to the requested sequence number from the sequencer state
+            Block block = state.getBlock(seqNumber);
             
-            if (tx == null) {
-                DebugLog.log("Sequencer", "DeliverTransaction requested non-existent sequence number: " + seqNumber);
+            if (block == null) {
                 responseObserver.onError(
                         Status.NOT_FOUND
-                                .withDescription("Transaction with sequence number " + seqNumber + " not found")
+                                .withDescription("Block with sequence number " + seqNumber + " not found")
                                 .asException()
                 );
                 return;
             }
 
-            DebugLog.log("Sequencer", "Delivering transaction with sequence number: " + seqNumber);
+            DebugLog.log("Sequencer", "Delivering block with sequence number: " + seqNumber);
             
-            DeliverTransactionResponse response =
-                    DeliverTransactionResponse.newBuilder()
-                            .setTransaction(tx)
+            DeliverBlockResponse response =
+                    DeliverBlockResponse.newBuilder()
+                            .setBlock(block)
                             .build();
 
             responseObserver.onNext(response);
             responseObserver.onCompleted();
         } catch (Exception e) {
-            DebugLog.log("Sequencer", "Error in deliverTransaction: " + e.getMessage());
+            DebugLog.log("Sequencer", "Error in deliverBlock: " + e.getMessage());
             responseObserver.onError(
                     Status.INTERNAL
                             .withDescription("Internal server error")

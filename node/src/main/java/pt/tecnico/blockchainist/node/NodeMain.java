@@ -51,12 +51,7 @@ public class NodeMain {
             return;
         }
 
-        // Enable debug logging if the -debug flag is present.
-        if (args.length > 3 && args[3].equals("-debug")) {
-            System.setProperty("debug", "true");
-        }
-
-        // Initialize and start the node server.
+        // Initialize and start the node server
         try {
             NodeServer server = new NodeServer(port, sequencerHost, sequencerPort);
             server.start();

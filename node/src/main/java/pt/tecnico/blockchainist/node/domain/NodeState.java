@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import pt.tecnico.blockchainist.contract.Block;
 import pt.tecnico.blockchainist.contract.CreateWalletRequest;
 import pt.tecnico.blockchainist.contract.DeleteWalletRequest;
 import pt.tecnico.blockchainist.contract.Transaction;
@@ -13,7 +14,6 @@ import pt.tecnico.blockchainist.util.DebugLog;
 
 public class NodeState {
     
-    // Internal class representing a wallet with an owner and a balance.
     private class Wallet {
         String ownerId;
         long balance;
@@ -24,19 +24,29 @@ public class NodeState {
         }
     }
 
-    private final Map<String, Wallet> wallets = new HashMap<>(); // Current state of all wallets.
-    private final List<Transaction> blockchain = new ArrayList<>(); // Ordered list of all transactions.
-    private final Map<Integer, String> executionErrors = new HashMap<>(); // Map to store execution errors indexed by sequence number.
+    private final Map<String, Wallet> wallets = new HashMap<>();
+    private final List<Block> blockchain = new ArrayList<>();
+    
+    // Map to store execution errors indexed by the full transaction_id
+    private final Map<String, String> executionErrors = new HashMap<>();
+    
+    
+    private int appliedBlocksCount = 0;
 
     public NodeState() {
-        // Initialize the state with a wallet for the Bank Center (BC).
         wallets.put("bc", new Wallet("BC", 1000));
     }
 
-    // Applies a transaction from the sequencer to the local state.
-    public synchronized void applyTransaction(Transaction txn) {
-        int seqNum = blockchain.size();
-        DebugLog.log("NodeState", "Applying operation " + txn.getOperationCase() + " with sequence number " + seqNum);
+    public synchronized void applyBlock(Block block) {
+        for (Transaction txn : block.getTransactionsList()) {
+            applyTransactionInternal(txn);
+        }
+        blockchain.add(block);
+        appliedBlocksCount++;
+    }
+
+    private void applyTransactionInternal(Transaction txn) {
+        String txnId = txn.getTransactionId();
         try {
             switch (txn.getOperationCase()) {
                 case CREATE_WALLET:
@@ -52,10 +62,9 @@ public class NodeState {
                     break;
             }
         } catch (Exception e) {
-            DebugLog.log("NodeState", "Operation " + seqNum + " failed: " + e.getMessage());
-            executionErrors.put(seqNum, e.getMessage());
+            DebugLog.log("NodeState", "Transaction " + txnId + " failed execution: " + e.getMessage());
+            executionErrors.put(txnId, e.getMessage());
         }
-        blockchain.add(txn);
     }
 
     private void createWalletInternal(CreateWalletRequest request) {
@@ -91,9 +100,12 @@ public class NodeState {
         dst.balance += amount;
     }
 
-    // Retrieves the execution error for a specific sequence number, if any.
-    public synchronized String getExecutionError(int seqNum) {
-        return executionErrors.get(seqNum);
+    public synchronized String getExecutionError(String txnId) {
+        return executionErrors.get(txnId);
+    }
+
+    public synchronized int getAppliedBlocksCount() {
+        return appliedBlocksCount;
     }
 
     public synchronized long readBalance(String walletId) {
@@ -103,10 +115,10 @@ public class NodeState {
     }
 
     public synchronized List<Transaction> getBlockchain() {
-        return new ArrayList<>(blockchain);
-    }
-
-    public synchronized int getBlockchainSize() {
-        return blockchain.size();
+        List<Transaction> allTxns = new ArrayList<>();
+        for (Block b : blockchain) {
+            allTxns.addAll(b.getTransactionsList());
+        }
+        return allTxns;
     }
 }

@@ -1,54 +1,120 @@
-# BlockchainIST
+# BlockchainIST ⛓️
 
-Distributed Systems Project 2026
+> **Work in progress** — Delivery 1 (Stages A.1, A.2, B.1 & B.2) completed. C are under active development.
 
-**Group A10**
-  
-**Difficulty level: I am Death incarnate!**
+A university project developed for the Distributed Systems course at Instituto Superior Técnico (2025/2026). BlockchainIST implements a simplified permissioned blockchain, inspired by Hyperledger Fabric, on top of which a basic cryptocurrency is built. The system follows an order-execute model with a central sequencer ensuring total order of transactions across replicated nodes.
 
+---
 
-### Code Identification
+## Overview
 
-In all source files (namely in the *groupId*s of the POMs), replace __GXX__ with your group identifier. The group
-identifier consists of either A or T followed by the group number - always two digits. This change is important for 
-code dependency management, to ensure your code runs using the correct components and not someone else's.
+| | |
+|---|---|
+| **Context** | Academic project — Distributed Systems, IST 2025/2026 |
+| **Team** | 3 developers |
+| **Language** | Java 11 |
+| **Communication** | gRPC (Protocol Buffers) |
+| **Build** | Maven |
 
-### Team Members
+---
 
-| Number | Name              | User                                  | Email                                          |
-|--------|-------------------|---------------------------------------|------------------------------------------------|
-| 109481 | João Venceslau    | <https://github.com/Venguislau>       | <mailto:joao.venceslau@tecnico.ulisboa.pt>     |
-| 109482 | João Diniz        | <https://github.com/WoodWood1299>     | <mailto:joao.m.diniz@tecnico.ulisboa.pt>       |
-| 109485 | Gonçalo Nogueira  | <https://github.com/goncalognogueira> | <mailto:goncalo.g.nogueira@tecnico.ulisboa.pt> |
+## Architecture
 
-## Getting Started
+The system is composed of three types of processes:
 
-The overall system is made up of several modules.
-The definition of messages and services is in _Contract_.
+**Clients** — Accept user commands from the console and forward requests to a known node via gRPC.
 
-See the [Project Statement](https://github.com/tecnico-distsys/BlockchainIST-2026) for a complete domain and system description.
+**Nodes (Fabric Peers)** — Maintain a local copy of the application state and the blockchain. Forward transactions to the sequencer and wait for atomic delivery before responding to clients.
+
+**Sequencer** — Central ordering service. Receives individual transactions from nodes, groups them into blocks, and delivers them in total order. Nodes poll the sequencer for the next completed block.
+
+```
+Client → Node → Sequencer → (block delivery) → All Nodes
+```
+
+---
+
+## Cryptocurrency Operations
+
+| Operation | Description |
+|---|---|
+| `C <user> <wallet>` | Create a wallet |
+| `E <user> <wallet>` | Remove a wallet (balance must be zero) |
+| `T <user> <src> <dst> <amount>` | Transfer funds between wallets |
+| `S <wallet>` | Query wallet balance |
+| `B` | Read the local blockchain state |
+
+A special wallet `bc` belonging to the central bank is pre-existing with a balance of 1000 units.
+
+---
+
+## Delivery Roadmap
+
+| Stage | Description | Status |
+|---|---|---|
+| A.1 | Client-server architecture, cryptocurrency logic | Done |
+| A.2 | Simplified sequencer integration (no blocks) | Done |
+| B.1 | Block-based atomic broadcast, non-blocking client commands | Done |
+| B.2 | Dynamic node join/leave, fault tolerance, client failover | Done |
+| C.1 | Causal ordering for transfers | Planned |
+| C.2 | Digital signatures for clients and sequencer | Planned |
+
+---
+
+## Setup & Usage
 
 ### Prerequisites
+- Java 11+
+- Maven
 
-The Project is configured with Java 17 (which is only compatible with Maven >= 3.8), but if you want to use Java 11 you
-can too -- just downgrade the version in the POMs.
+### Running the Sequencer
 
-To confirm that you have them installed and which versions they are, run in the terminal:
-
-```s
-javac -version
-mvn -version
+```bash
+mvn exec:java -Dexec.args="3001"
 ```
 
-### Installation
+### Running a Node
 
-To compile and install all modules:
-
-```s
-mvn clean install
+```bash
+# Port, organisation name, sequencer address
+mvn exec:java -Dexec.args="2001 OrgCoin localhost:3001"
 ```
 
-## Built With
+### Running a Client
 
-* [Maven](https://maven.apache.org/) - Build and dependency management tool;
-* [gRPC](https://grpc.io/) - RPC framework.
+```bash
+# One or more nodes: host:port:org
+mvn exec:java -Dexec.args="localhost:2001:OrgCoin"
+```
+
+### Debug Mode
+
+All processes support the `-Ddebug` flag to print internal events (request receipt, block creation, state updates) to stderr:
+
+```bash
+mvn exec:java -Ddebug -Dexec.args="..."
+```
+
+---
+
+## Example Session
+
+```
+> C Alice cA 0 0
+OK 1
+
+> T BC bc cA 10 0 0
+OK 2
+
+> S cA 0 0
+OK 3
+10
+```
+
+---
+
+## Contact
+
+**Gonçalo Nogueira** — [github.com/goncalognogueira](https://github.com/goncalognogueira)
+
+*Developed as part of the Distributed Systems course at Instituto Superior Técnico, 2025/2026.*

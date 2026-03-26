@@ -11,8 +11,8 @@ import pt.tecnico.blockchainist.contract.CreateWalletRequest;
 import pt.tecnico.blockchainist.contract.CreateWalletResponse;
 import pt.tecnico.blockchainist.contract.DeleteWalletRequest;
 import pt.tecnico.blockchainist.contract.DeleteWalletResponse;
-import pt.tecnico.blockchainist.contract.DeliverTransactionRequest;
-import pt.tecnico.blockchainist.contract.DeliverTransactionResponse;
+import pt.tecnico.blockchainist.contract.DeliverBlockRequest;
+import pt.tecnico.blockchainist.contract.DeliverBlockResponse;
 import pt.tecnico.blockchainist.contract.GetBlockchainStateRequest;
 import pt.tecnico.blockchainist.contract.GetBlockchainStateResponse;
 import pt.tecnico.blockchainist.contract.NodeServiceGrpc;
@@ -29,37 +29,57 @@ public class NodeServiceImpl extends NodeServiceGrpc.NodeServiceImplBase {
     private final NodeState state;
     private final SequencerServiceGrpc.SequencerServiceBlockingStub sequencerStub;
 
-    // Constructor that initializes the connection to the sequencer and starts the polling thread.
     public NodeServiceImpl(NodeState state, String sequencerHost, int sequencerPort) {
         this.state = state;
         ManagedChannel channel = ManagedChannelBuilder.forAddress(sequencerHost, sequencerPort)
                 .usePlaintext()
                 .build();
         this.sequencerStub = SequencerServiceGrpc.newBlockingStub(channel);
+    }
+
+    // Get node up to date with the rest of the ongoing system
+    public void synchronizeState() {
+        DebugLog.log("NodeService", "Starting initial state synchronization...");
+        int nextBlockSeq = 0;
+        while (true) {
+            try {
+                DeliverBlockResponse dRes = sequencerStub.deliverBlock(
+                        DeliverBlockRequest.newBuilder().setSequenceNumber(nextBlockSeq).build());
+                
+                DebugLog.log("NodeService", "Syncing block " + nextBlockSeq);
+                state.applyBlock(dRes.getBlock());
+                nextBlockSeq++;
+            } catch (StatusRuntimeException e) {
+                if (e.getStatus().getCode() == Status.Code.NOT_FOUND) {
+                    DebugLog.log("NodeService", "Synchronization complete. " + nextBlockSeq + " blocks processed.");
+                    break;
+                }
+                throw e;
+            }
+        }
+        // Start polling after being synced
         startPollingThread();
     }
 
-    // Thread that continuously polls the sequencer for new transactions to apply to the local state.
     private void startPollingThread() {
         Thread thread = new Thread(() -> {
             while (!Thread.currentThread().isInterrupted()) {
                 try {
-                    int nextSeq;
+                    int nextBlockSeq;
                     synchronized (state) {
-                        nextSeq = state.getBlockchainSize();
+                        nextBlockSeq = state.getAppliedBlocksCount();
                     }
 
-                    DeliverTransactionResponse dRes = sequencerStub.deliverTransaction(
-                            DeliverTransactionRequest.newBuilder().setSequenceNumber(nextSeq).build());
+                    DeliverBlockResponse dRes = sequencerStub.deliverBlock(
+                            DeliverBlockRequest.newBuilder().setSequenceNumber(nextBlockSeq).build());
 
-                    DebugLog.log("NodeService", "Received transaction with sequence number " + nextSeq);
+                    DebugLog.log("NodeService", "Received block with sequence number " + nextBlockSeq);
 
                     synchronized (state) {
-                        state.applyTransaction(dRes.getTransaction());
+                        state.applyBlock(dRes.getBlock());
                         state.notifyAll();
                     }
                 } catch (StatusRuntimeException e) {
-                    // Handle case where transaction is not yet available at the sequencer.
                     if (e.getStatus().getCode() == Status.Code.NOT_FOUND) {
                         try {
                             Thread.sleep(100);
@@ -73,7 +93,13 @@ public class NodeServiceImpl extends NodeServiceGrpc.NodeServiceImplBase {
                             Thread.currentThread().interrupt();
                         }
                     }
-                } 
+                } catch (Exception e) {
+                    try {
+                        Thread.sleep(1000);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
             }
         });
         thread.setDaemon(true);
@@ -81,18 +107,20 @@ public class NodeServiceImpl extends NodeServiceGrpc.NodeServiceImplBase {
         thread.start();
     }
 
-    // Helper method to broadcast a transaction to the sequencer and wait for its delivery.
-    private void processTransaction(Transaction txn) {
-        DebugLog.log("NodeService", "Sending transaction to sequencer: " + txn.getOperationCase());
+    private void processTransaction(Transaction.Builder txnBuilder) {
+        // Obtain validated ID from Interceptor
+        String txnId = MetadataInterceptor.SESSION_ID_CTX_KEY.get();
         
-        // 1. Broadcast to sequencer.
-        BroadcastResponse bRes = sequencerStub.broadcast(BroadcastRequest.newBuilder().setTransaction(txn).build());
-        int targetSeq = bRes.getSequenceNumber();
-        DebugLog.log("NodeService", "Sequencer assigned number " + targetSeq + " to transaction");
+        // Assign ID to transaction
+        txnBuilder.setTransactionId(txnId);
+        Transaction txn = txnBuilder.build();
 
-        // 2. Wait until the polling thread applies this transaction.
+        DebugLog.log("NodeService", "Sending transaction " + txnId + " to sequencer");
+        BroadcastResponse bRes = sequencerStub.broadcast(BroadcastRequest.newBuilder().setTransaction(txn).build());
+        int targetBlockSeq = bRes.getSequenceNumber();
+
         synchronized (state) {
-            while (state.getBlockchainSize() <= targetSeq) {
+            while (state.getAppliedBlocksCount() <= targetBlockSeq) {
                 try {
                     state.wait();
                 } catch (InterruptedException e) {
@@ -101,8 +129,8 @@ public class NodeServiceImpl extends NodeServiceGrpc.NodeServiceImplBase {
                 }
             }
             
-            // 3. Check if the execution in the NodeState resulted in an error.
-            String error = state.getExecutionError(targetSeq);
+            // Verify error using the unique session ID
+            String error = state.getExecutionError(txnId);
             if (error != null) {
                 throw new IllegalStateException(error);
             }
@@ -111,9 +139,9 @@ public class NodeServiceImpl extends NodeServiceGrpc.NodeServiceImplBase {
 
     @Override
     public void createWallet(CreateWalletRequest request, StreamObserver<CreateWalletResponse> responseObserver) {
-        DebugLog.log("NodeService", "Received createWallet request for user " + request.getUserId() + " and wallet " + request.getWalletId());
+        DebugLog.log("NodeService", "Received createWallet request for user " + request.getUserId());
         try {
-            processTransaction(Transaction.newBuilder().setCreateWallet(request).build());
+            processTransaction(Transaction.newBuilder().setCreateWallet(request));
             responseObserver.onNext(CreateWalletResponse.newBuilder().build());
             responseObserver.onCompleted();
         } catch (IllegalStateException e) {
@@ -125,9 +153,9 @@ public class NodeServiceImpl extends NodeServiceGrpc.NodeServiceImplBase {
 
     @Override
     public void deleteWallet(DeleteWalletRequest request, StreamObserver<DeleteWalletResponse> responseObserver) {
-        DebugLog.log("NodeService", "Received deleteWallet request for user " + request.getUserId() + " and wallet " + request.getWalletId());
+        DebugLog.log("NodeService", "Received deleteWallet request for user " + request.getUserId());
         try {
-            processTransaction(Transaction.newBuilder().setDeleteWallet(request).build());
+            processTransaction(Transaction.newBuilder().setDeleteWallet(request));
             responseObserver.onNext(DeleteWalletResponse.newBuilder().build());
             responseObserver.onCompleted();
         } catch (IllegalStateException e) {
@@ -139,9 +167,9 @@ public class NodeServiceImpl extends NodeServiceGrpc.NodeServiceImplBase {
 
     @Override
     public void transfer(TransferRequest request, StreamObserver<TransferResponse> responseObserver) {
-        DebugLog.log("NodeService", "Received transfer request from user " + request.getSrcUserId() + " (" + request.getSrcWalletId() + ") to wallet " + request.getDstWalletId() + " value " + request.getValue());
+        DebugLog.log("NodeService", "Received transfer request from user " + request.getSrcUserId());
         try {
-            processTransaction(Transaction.newBuilder().setTransfer(request).build());
+            processTransaction(Transaction.newBuilder().setTransfer(request));
             responseObserver.onNext(TransferResponse.newBuilder().build());
             responseObserver.onCompleted();
         } catch (IllegalStateException e) {

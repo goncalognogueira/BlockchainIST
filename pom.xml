@@ -14,6 +14,8 @@
         <node.org>OrgCoin</node.org>
 		<sequencer.host>localhost</sequencer.host>
 		<sequencer.port>3001</sequencer.port>
+		<sequencer.maxBlockSize>4</sequencer.maxBlockSize>
+		<sequencer.blockTimeout>5</sequencer.blockTimeout>
 	</properties>
 
 	<!-- Modules are subcomponents of the project. 

@@ -1,6 +1,7 @@
 package pt.tecnico.blockchainist.client;
 
 import java.util.ArrayList;
+import java.util.UUID;
 
 import pt.tecnico.blockchainist.client.grpc.ClientNodeService;
 
@@ -10,14 +11,14 @@ public class ClientMain {
 
         System.out.println(ClientMain.class.getSimpleName());
 
-        // check arguments
+        // Check arguments
         if (args.length < 1) {
             System.err.println("Argument(s) missing!");
             printUsage();
             return;
         }
 
-        // parse arguments
+        // Parse arguments
         ArrayList<ClientNodeService> nodes = new ArrayList<>(args.length);
         for (String arg : args) {
             String[] split = arg.split(":");
@@ -41,11 +42,13 @@ public class ClientMain {
                 return;
             }
             String organization = split[2];
-
-            nodes.add(new ClientNodeService(host, port, organization));
+            
+            Integer clientTimeout = Integer.parseInt(System.getProperty("clientTimeoutSeconds"));
+            nodes.add(new ClientNodeService(host, port, organization, clientTimeout));
         }
 
-        CommandProcessor processor = new CommandProcessor(nodes);
+        String sessionID = UUID.randomUUID().toString(); // ID per client session
+        CommandProcessor processor = new CommandProcessor(nodes, sessionID);
         processor.userInputLoop();
     }
 

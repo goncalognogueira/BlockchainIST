@@ -7,30 +7,41 @@ public class SequencerMain {
 
         System.out.println(SequencerMain.class.getSimpleName());
 
-        // check arguments
-        if (args.length < 1) {
+        // Check arguments
+        if (args.length < 3) {
             System.err.println("Argument(s) missing!");
             printUsage();
             return;
         }
 
-        // parse arguments
-        int port = -1;
-        try {
-            port = Integer.parseInt(args[0]);
-        } catch (NumberFormatException e) {
-            System.err.println("Port must be an integer!");
-            printUsage();
-            return;
-        }
-        if (port > 65535 || port < 0) {
-            System.err.println("Port number out of range (0-65535): " + port);
-            printUsage();
-            return;
+        // Parse arguments
+        String[] names = {"port", "Max block size", "Block timeout"};
+        int[] values = {-1, -1, -1};
+
+        for (int i = 0; i <= 2; i++){
+            try {
+                values[i] = Integer.parseInt(args[i]);
+            } catch (NumberFormatException e) {
+                System.err.println(names[i] + " must be an integer!");
+                printUsage();
+                return;
+            }
+
+            if (i == 0 && (values[i] > 65535 || values[i] < 0)){
+                System.err.println(names[i] + " number out of range (0-65535): " + values[i]);
+                printUsage();
+                return;
+            }
+
+            if (i > 0 && values[i] <= 0){
+                System.err.println(names[i] + " must be positive: " + values[i]);
+                printUsage();
+                return;
+            }
         }
 
-        // start server
-        SequencerServer server = new SequencerServer(port);
+        // Start server
+        SequencerServer server = new SequencerServer(values[0], values[1], values[2]);
         try {
             server.start();
             server.blockUntilShutdown();
@@ -42,6 +53,6 @@ public class SequencerMain {
     }
 
     private static void printUsage() {
-        System.err.println("Usage: mvn exec:java -Dexec.args=\"<port>\" [-Ddebug]");
+        System.err.println("Usage: mvn exec:java -Dexec.args=\"<port> <maxBlockSize> <blockTimeout>\" [-Ddebug]");
     }
 }
